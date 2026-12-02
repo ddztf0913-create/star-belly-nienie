@@ -62,7 +62,7 @@ void main(){
   float influence=exp(-distanceToDent*distanceToDent*25.0);
   vec3 q=rotate(point-n*depth*influence);
   normal=rotate(normalize(n+(point-dent)*depth*influence*8.0));
-  gl_Position=vec4(q.xy*0.76,-q.z*0.4,1.0);
+  gl_Position=vec4(q.xy*0.62,-q.z*0.4,1.0);
 }`;
 
 const fragmentSource = `
@@ -146,7 +146,88 @@ function mesh(){
 function projected([x,y,z]){
   const c=Math.cos(yaw),s=Math.sin(yaw),d=Math.cos(pitch),t=Math.sin(pitch);
   const z1=-s*x+c*z;
-  return [(c*x+s*z)*0.76,(d*y-t*z1)*0.76,t*y+d*z1];
+  return [(c*x+s*z)*0.62,(d*y-t*z1)*0.62,t*y+d*z1];
+}
+
+// Each ring describes the width and depth of the clear film at that height.
+const bagRings=[
+  [-1.26,0.43,0.20],[-1.23,0.91,0.40],[-1.13,1.14,0.53],
+  [-0.92,1.24,0.61],[-0.45,1.27,0.64],[0.03,1.24,0.63],
+  [0.43,1.13,0.56],[0.74,0.95,0.48],[0.96,0.69,0.36],
+  [1.16,0.36,0.22],[1.33,0.09,0.075],[1.40,0.10,0.075],
+  [1.58,0.23,0.11],[1.76,0.29,0.13]
+];
+
+function drawBag(size, amount){
+  const point=(x,y,z)=>{
+    if(amount&&press){
+      const distance=Math.hypot(x-press.point[0],y-press.point[1],z-press.point[2]);
+      const dent=amount*Math.exp(-distance*distance*16);
+      const length=Math.hypot(x,y,z)||1;
+      x-=dent*x/length;y-=dent*y/length;z-=dent*z/length;
+    }
+    const [px,py]=projected([x,y-0.23,z]);
+    return [(1+px)*size/2,(1-py)*size/2];
+  };
+  const rings=bagRings.map(([y,w,d])=>Array.from({length:40},(_,i)=>{
+    const a=i*Math.PI/20;
+    return point(w*Math.cos(a),y,d*Math.sin(a));
+  }));
+  const left=rings.map(ring=>ring.reduce((a,b)=>a[0]<b[0]?a:b));
+  const right=rings.map(ring=>ring.reduce((a,b)=>a[0]>b[0]?a:b));
+  const line=points=>{
+    paint.beginPath();
+    paint.moveTo(...points[0]);
+    for(let i=1;i<points.length;i++) paint.lineTo(...points[i]);
+  };
+  paint.save();
+  paint.lineJoin='round';paint.lineCap='round';
+  const outline=[...left,...right.reverse()];
+  line(outline);
+  paint.closePath();
+  const min=Math.min(...outline.map(p=>p[0]));
+  const max=Math.max(...outline.map(p=>p[0]));
+  const film=paint.createLinearGradient(min,0,max,0);
+  film.addColorStop(0,'rgba(128,154,187,.32)');
+  film.addColorStop(.15,'rgba(231,240,253,.24)');
+  film.addColorStop(.52,'rgba(255,255,255,.08)');
+  film.addColorStop(.86,'rgba(224,237,253,.17)');
+  film.addColorStop(1,'rgba(126,153,190,.27)');
+  paint.fillStyle=film;paint.fill();
+  paint.strokeStyle='rgba(125,153,183,.44)';
+  paint.lineWidth=size*.004;paint.stroke();
+  for(const offset of [-1.03,-.65,.63,1.06]){
+    const a=offset-yaw;
+    line(bagRings.slice(1,11).map(([y,w,d],i)=>
+      point(w*Math.sin(a+i*.025)*.96,y,d*Math.cos(a+i*.025))));
+    paint.strokeStyle='rgba(255,255,255,.68)';
+    paint.lineWidth=size*.0035;paint.stroke();
+  }
+  for(const offset of [-.85,0,.85]){
+    const a=offset-yaw;
+    line(bagRings.slice(10).map(([y,w,d])=>point(w*Math.sin(a),y,d*Math.cos(a))));
+    paint.strokeStyle='rgba(255,255,255,.72)';paint.stroke();
+  }
+  const [tx,ty]=point(0,1.365,0);
+  paint.fillStyle='#b9afc5';
+  paint.beginPath();paint.roundRect(tx-size*.041,ty-size*.012,size*.082,size*.024,size*.006);paint.fill();
+  const anchor=point(.09,1.35,.04);
+  const tip=point(.49,1.24,.11);
+  line([anchor,tip]);paint.strokeStyle='#a9a0b8';paint.stroke();
+  const width=Math.max(size*.038,Math.hypot(tip[0]-anchor[0],tip[1]-anchor[1])*1.6);
+  paint.translate(...tip);
+  let angle=Math.atan2(tip[1]-anchor[1],tip[0]-anchor[0]);
+  if(Math.abs(angle)>Math.PI/2) angle+=Math.PI;
+  paint.rotate(angle);
+  paint.fillStyle='#e8defb';paint.strokeStyle='#fff';
+  paint.beginPath();paint.roundRect(-width/2,-size*.023,width,size*.046,size*.016);
+  paint.fill();paint.stroke();
+  if(width>size*.075){
+    paint.fillStyle='#564075';paint.font=`bold ${size*.022}px system-ui`;
+    paint.textAlign='center';paint.textBaseline='middle';
+    paint.fillText('✦ PODONG',0,0,width*.86);
+  }
+  paint.restore();
 }
 
 function hit(x,y){
@@ -296,12 +377,14 @@ function run(){
     gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
     gl.uniform2f(uniforms.turn,yaw,pitch);
     gl.uniform3fv(uniforms.dent,press?.point||[0,0,0]);
-    gl.uniform1f(uniforms.depth,depth(now));
+    const amount=depth(now);
+    gl.uniform1f(uniforms.depth,amount);
     markData.set(marks.flat());
     gl.uniform3fv(uniforms['marks[0]'],markData);
     gl.uniform1i(uniforms.count,marks.length);
     gl.drawElements(gl.TRIANGLES,triangles.length,gl.UNSIGNED_SHORT,0);
     paint.clearRect(0,0,size,size);
+    drawBag(size,amount);
     fragments=fragments.filter(chip=>now-chip.start<580);
     for(const chip of fragments){
       const t=Math.max(0,(now-chip.start)/580);
